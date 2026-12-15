@@ -7,11 +7,23 @@ struct Exercise: Identifiable, Codable, Equatable {
     var enabled = true
 }
 
+struct Preset: Identifiable {
+    let name: String
+    let work: Int
+    let rest: Int
+    var id: String { name }
+}
+
 struct WorkoutSettings: Codable, Equatable {
     var exercises: [Exercise]
     var rest = 15
     var rounds = 1
+    var prepareSeconds = 10
     var voiceEnabled = true
+    var voiceRate = 0.52
+    var halfwayCallout = true
+    var hapticsEnabled = true
+    var keepRunningLocked = true
 
     static let defaultDuration = 40
 
@@ -22,8 +34,34 @@ struct WorkoutSettings: Codable, Equatable {
         "Bicycle Crunches",
     ]
 
+    static let presets = [
+        Preset(name: "Beginner · 30s / 30s", work: 30, rest: 30),
+        Preset(name: "Standard · 40s / 20s", work: 40, rest: 20),
+        Preset(name: "Endurance · 45s / 15s", work: 45, rest: 15),
+        Preset(name: "Tabata · 20s / 10s", work: 20, rest: 10),
+        Preset(name: "Hardcore · 50s / 10s", work: 50, rest: 10),
+    ]
+
     static var standard: WorkoutSettings {
         WorkoutSettings(exercises: defaultNames.map { Exercise(name: $0, duration: defaultDuration) })
+    }
+
+    init(exercises: [Exercise]) {
+        self.exercises = exercises
+    }
+
+    // Settings saved by older versions lack the newer keys, so every field falls back to its default.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        exercises = try c.decode([Exercise].self, forKey: .exercises)
+        rest = try c.decodeIfPresent(Int.self, forKey: .rest) ?? 15
+        rounds = try c.decodeIfPresent(Int.self, forKey: .rounds) ?? 1
+        prepareSeconds = try c.decodeIfPresent(Int.self, forKey: .prepareSeconds) ?? 10
+        voiceEnabled = try c.decodeIfPresent(Bool.self, forKey: .voiceEnabled) ?? true
+        voiceRate = try c.decodeIfPresent(Double.self, forKey: .voiceRate) ?? 0.52
+        halfwayCallout = try c.decodeIfPresent(Bool.self, forKey: .halfwayCallout) ?? true
+        hapticsEnabled = try c.decodeIfPresent(Bool.self, forKey: .hapticsEnabled) ?? true
+        keepRunningLocked = try c.decodeIfPresent(Bool.self, forKey: .keepRunningLocked) ?? true
     }
 
     var activeExercises: [Exercise] { exercises.filter(\.enabled) }
@@ -35,6 +73,13 @@ struct WorkoutSettings: Codable, Equatable {
         let work = active.reduce(0) { $0 + $1.duration } * rounds
         let rests = (active.count * rounds - 1) * rest
         return work + rests
+    }
+
+    mutating func apply(_ preset: Preset) {
+        for i in exercises.indices {
+            exercises[i].duration = preset.work
+        }
+        rest = preset.rest
     }
 }
 
@@ -52,13 +97,11 @@ struct WorkoutStep {
 }
 
 extension WorkoutSettings {
-    static let prepareSeconds = 10
-
     func buildSteps() -> [WorkoutStep] {
         let active = activeExercises
         guard !active.isEmpty else { return [] }
         var steps = [
-            WorkoutStep(kind: .prepare, title: "Get Ready", duration: Self.prepareSeconds,
+            WorkoutStep(kind: .prepare, title: "Get Ready", duration: prepareSeconds,
                         next: active[0].name, round: 1, exerciseNumber: 0)
         ]
         for round in 1...rounds {
@@ -94,6 +137,65 @@ final class SettingsStore: ObservableObject {
             settings = saved
         } else {
             settings = .standard
+        }
+    }
+}
+
+// MARK: - History
+
+struct WorkoutRecord: Identifiable, Codable {
+    var id = UUID()
+    var date: Date
+    var seconds: Int
+    var exercises: Int
+    var rounds: Int
+}
+
+final class HistoryStore: ObservableObject {
+    private static let key = "workoutHistory.v1"
+
+    @Published private(set) var records: [WorkoutRecord] = []
+
+    init() {
+        if let data = UserDefaults.standard.data(forKey: Self.key),
+           let saved = try? JSONDecoder().decode([WorkoutRecord].self, from: data) {
+            records = saved
+        }
+    }
+
+    func add(_ record: WorkoutRecord) {
+        records.insert(record, at: 0)
+        if records.count > 500 { records.removeLast(records.count - 500) }
+        save()
+    }
+
+    func delete(at offsets: IndexSet) {
+        records.remove(atOffsets: offsets)
+        save()
+    }
+
+    var totalSeconds: Int { records.reduce(0) { $0 + $1.seconds } }
+
+    /// Consecutive days with a workout, ending today (or yesterday, so the streak survives until tonight).
+    var currentStreak: Int {
+        let calendar = Calendar.current
+        let days = Set(records.map { calendar.startOfDay(for: $0.date) })
+        var day = calendar.startOfDay(for: Date())
+        if !days.contains(day), let yesterday = calendar.date(byAdding: .day, value: -1, to: day) {
+            day = yesterday
+        }
+        var streak = 0
+        while days.contains(day) {
+            streak += 1
+            guard let previous = calendar.date(byAdding: .day, value: -1, to: day) else { break }
+            day = previous
+        }
+        return streak
+    }
+
+    private func save() {
+        if let data = try? JSONEncoder().encode(records) {
+            UserDefaults.standard.set(data, forKey: Self.key)
         }
     }
 }

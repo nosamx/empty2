@@ -17,15 +17,19 @@ struct WorkoutView: View {
     var body: some View {
         ZStack {
             background.ignoresSafeArea()
-            VStack(spacing: 24) {
+            VStack(spacing: 16) {
                 header
-                Spacer()
+                if !engine.isFinished {
+                    ProgressView(value: engine.overallProgress)
+                        .tint(.white)
+                }
+                Spacer(minLength: 0)
                 if engine.isFinished {
                     finished
                 } else if let step = engine.currentStep {
                     active(step)
                 }
-                Spacer()
+                Spacer(minLength: 0)
                 if !engine.isFinished {
                     controls
                 }
@@ -40,22 +44,27 @@ struct WorkoutView: View {
 
     private var header: some View {
         HStack {
-            Button {
-                dismiss()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.title3.weight(.semibold))
-                    .padding(12)
-                    .background(.white.opacity(0.2), in: Circle())
-            }
-            .accessibilityLabel("End workout")
+            roundButton("xmark", label: "End workout") { dismiss() }
             Spacer()
             if !engine.isFinished {
                 Text("\(formatTime(engine.totalSecondsLeft)) left")
                     .font(.headline)
                     .monospacedDigit()
+                Spacer()
+                roundButton(engine.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                            label: engine.isMuted ? "Unmute voice" : "Mute voice") { engine.toggleMute() }
             }
         }
+    }
+
+    private func roundButton(_ icon: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.title3.weight(.semibold))
+                .frame(width: 44, height: 44)
+                .background(.white.opacity(0.2), in: Circle())
+        }
+        .accessibilityLabel(label)
     }
 
     private func active(_ step: WorkoutStep) -> some View {
@@ -74,10 +83,14 @@ struct WorkoutView: View {
             ZStack {
                 Circle()
                     .stroke(.white.opacity(0.25), lineWidth: 12)
-                Circle()
-                    .trim(from: 0, to: 1 - engine.stepProgress)
-                    .stroke(.white, style: StrokeStyle(lineWidth: 12, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
+                // The ring is driven by the clock rather than by published state, so it
+                // sweeps smoothly without re-rendering the rest of the screen.
+                TimelineView(.animation(paused: engine.isPaused)) { timeline in
+                    Circle()
+                        .trim(from: 0, to: 1 - engine.progress(at: timeline.date))
+                        .stroke(.white, style: StrokeStyle(lineWidth: 12, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
                 // Shows the current exercise, or a preview of the next one while resting.
                 FigureView(animation: FigureLibrary.animation(for: figureName(for: step)),
                            paused: engine.isPaused)
@@ -108,6 +121,9 @@ struct WorkoutView: View {
                 .font(.system(size: 96))
             Text("Workout Complete")
                 .font(.system(size: 36, weight: .heavy, design: .rounded))
+            Text("\(formatTime(engine.workoutSeconds)) total")
+                .font(.title3.weight(.semibold))
+                .opacity(0.9)
             Button {
                 dismiss()
             } label: {
@@ -122,11 +138,24 @@ struct WorkoutView: View {
     }
 
     private var controls: some View {
-        HStack(spacing: 36) {
-            controlButton("backward.fill", label: "Previous", size: 24) { engine.skipBack() }
-            controlButton(engine.isPaused ? "play.fill" : "pause.fill",
-                          label: engine.isPaused ? "Resume" : "Pause", size: 36) { engine.togglePause() }
-            controlButton("forward.fill", label: "Skip", size: 24) { engine.skipForward() }
+        VStack(spacing: 20) {
+            if engine.currentStep?.kind == .rest {
+                Button {
+                    engine.addTime(10)
+                } label: {
+                    Text("+10 s rest")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 8)
+                        .background(.white.opacity(0.2), in: Capsule())
+                }
+            }
+            HStack(spacing: 36) {
+                controlButton("backward.fill", label: "Previous", size: 24) { engine.skipBack() }
+                controlButton(engine.isPaused ? "play.fill" : "pause.fill",
+                              label: engine.isPaused ? "Resume" : "Pause", size: 36) { engine.togglePause() }
+                controlButton("forward.fill", label: "Skip", size: 24) { engine.skipForward() }
+            }
         }
         .padding(.bottom, 12)
     }
