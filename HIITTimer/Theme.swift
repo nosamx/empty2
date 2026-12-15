@@ -109,3 +109,56 @@ struct ConfettiView: View {
         }
     }
 }
+
+/// A card showing one setting's value, with large minus / plus buttons.
+struct ValueTile: View {
+    let title: String
+    let icon: String
+    let valueText: String
+    @Binding var value: Int
+    let range: ClosedRange<Int>
+    var step = 1
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(title, systemImage: icon)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Text(valueText)
+                .font(.system(size: 30, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .contentTransition(.numericText())
+                .animation(.spring(response: 0.3, dampingFraction: 0.8), value: value)
+            HStack(spacing: 8) {
+                stepButton("minus", delta: -step)
+                stepButton("plus", delta: step)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(Color.white.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    private func stepButton(_ icon: String, delta: Int) -> some View {
+        let enabled = delta < 0 ? value > range.lowerBound : value < range.upperBound
+        return Button {
+            Haptics.select()
+            value = min(range.upperBound, max(range.lowerBound, value + delta))
+        } label: {
+            Image(systemName: icon)
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .frame(height: 34)
+                .background(Color.white.opacity(0.1), in: Capsule())
+                .opacity(enabled ? 1 : 0.35)
+        }
+        .buttonStyle(PressableStyle())
+        .disabled(!enabled)
+    }
+}

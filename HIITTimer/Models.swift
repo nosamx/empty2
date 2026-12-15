@@ -25,6 +25,8 @@ struct WorkoutSettings: Codable, Equatable {
     var halfwayCallout = true
     var hapticsEnabled = true
     var keepRunningLocked = true
+    var figureSkin = 1
+    var figureOutfit = 0
 
     static let defaultDuration = 40
 
@@ -64,7 +66,11 @@ struct WorkoutSettings: Codable, Equatable {
         halfwayCallout = try c.decodeIfPresent(Bool.self, forKey: .halfwayCallout) ?? true
         hapticsEnabled = try c.decodeIfPresent(Bool.self, forKey: .hapticsEnabled) ?? true
         keepRunningLocked = try c.decodeIfPresent(Bool.self, forKey: .keepRunningLocked) ?? true
+        figureSkin = try c.decodeIfPresent(Int.self, forKey: .figureSkin) ?? 1
+        figureOutfit = try c.decodeIfPresent(Int.self, forKey: .figureOutfit) ?? 0
     }
+
+    var figureStyle: FigureStyle { FigureStyle(skin: figureSkin, outfit: figureOutfit) }
 
     var activeExercises: [Exercise] { exercises.filter(\.enabled) }
 

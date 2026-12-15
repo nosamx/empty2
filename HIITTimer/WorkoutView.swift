@@ -3,6 +3,7 @@ import UIKit
 
 struct WorkoutView: View {
     @ObservedObject var engine: WorkoutEngine
+    let style: FigureStyle
     @Environment(\.dismiss) private var dismiss
 
     private var phaseColor: Color {
@@ -113,9 +114,11 @@ struct WorkoutView: View {
                         .shadow(color: .white.opacity(0.6), radius: 8)
                 }
                 // Shows the current exercise, or a preview of the next one while resting.
-                FigureView(animation: FigureLibrary.animation(for: figureName(for: step)),
-                           paused: engine.isPaused)
-                    .padding(46)
+                Figure3DView(animation: FigureLibrary.animation(for: figureName(for: step)),
+                             style: style, paused: engine.isPaused)
+                    .clipShape(Circle())
+                    .padding(16)
+                    .allowsHitTesting(false)
                     .opacity(step.kind == .work ? 1 : 0.6)
                 if engine.isPaused {
                     Text("PAUSED")
@@ -127,7 +130,7 @@ struct WorkoutView: View {
                 }
             }
             .aspectRatio(1, contentMode: .fit)
-            .frame(maxWidth: 270, maxHeight: 270)
+            .frame(maxWidth: 300, maxHeight: 300)
             .scaleEffect(counting ? 1.05 : 1)
             .animation(.spring(response: 0.3, dampingFraction: 0.45), value: engine.secondsLeft)
             .contentShape(Circle())
