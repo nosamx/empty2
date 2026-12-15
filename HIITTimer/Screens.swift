@@ -1,5 +1,7 @@
 import AVFoundation
+import Charts
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ExerciseDetailView: View {
     @Binding var exercise: Exercise
@@ -32,7 +34,7 @@ struct ExerciseDetailView: View {
             VStack(spacing: 20) {
                 ZStack(alignment: .bottom) {
                     Theme.gradient
-                    Figure3DView(animation: FigureLibrary.animation(for: exercise.name), style: style,
+                    Figure3DView(animation: FigureLibrary.animation(for: exercise.figureID), style: style,
                                  yaw: yaw, autoOrbit: false)
                     Label("Swipe sideways to rotate · double-tap to reset", systemImage: "hand.draw.fill")
                         .font(.caption.weight(.semibold))
@@ -112,6 +114,21 @@ struct ExerciseDetailView: View {
                 .padding(16)
                 .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
 
+                HStack {
+                    Label("Animation", systemImage: "figure.run")
+                        .font(.headline)
+                    Spacer()
+                    Picker("Animation", selection: $exercise.animationKey) {
+                        Text("Automatic").tag(String?.none)
+                        ForEach(FigureLibrary.catalog) { choice in
+                            Text(choice.title).tag(Optional(choice.key))
+                        }
+                    }
+                    .pickerStyle(.menu)
+                }
+                .padding(16)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+
                 Toggle(isOn: $exercise.enabled) {
                     Label("Include in workout", systemImage: "checkmark.circle.fill")
                         .font(.headline)
@@ -145,8 +162,22 @@ struct ExerciseDetailView: View {
 
 struct SettingsView: View {
     @EnvironmentObject private var store: SettingsStore
-    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var history: HistoryStore
     @State private var confirmingReset = false
+    @State private var importing = false
+    @State private var backupMessage: String?
+
+    /// Writes a backup file for the share sheet.
+    private var backupURL: URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("HIIT-Timer-Backup.json")
+        let backup = Backup(settings: store.settings, records: history.records, exported: Date())
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted]
+        if let data = try? encoder.encode(backup) {
+            try? data.write(to: url, options: .atomic)
+        }
+        return url
+    }
 
     private var currentVoiceName: String {
         guard let id = store.settings.voiceID else { return "Auto" }
@@ -158,7 +189,7 @@ struct SettingsView: View {
             List {
                 Section {
                     HStack(spacing: 16) {
-                        FigureThumbnail(name: "Squats", style: store.settings.figureStyle)
+                        FigureThumbnail(name: "key:squats", style: store.settings.figureStyle)
                             .padding(4)
                             .frame(width: 96, height: 96)
                             .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -216,6 +247,22 @@ struct SettingsView: View {
                 .listRowBackground(Theme.card)
 
                 Section {
+                    ShareLink(item: backupURL) {
+                        Label("Export backup", systemImage: "square.and.arrow.up")
+                    }
+                    Button {
+                        importing = true
+                    } label: {
+                        Label("Restore from backup", systemImage: "square.and.arrow.down")
+                    }
+                } header: {
+                    Text("Backup")
+                } footer: {
+                    Text("Saves your workout history, exercises and presets to a file, for example in iCloud Drive. Restore it after reinstalling or on a new phone.")
+                }
+                .listRowBackground(Theme.card)
+
+                Section {
                     Button("Reset everything to defaults", role: .destructive) {
                         confirmingReset = true
                     }
@@ -225,12 +272,12 @@ struct SettingsView: View {
             .scrollContentBackground(.hidden)
             .background(Theme.background.ignoresSafeArea())
             .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Done") { dismiss() }
-                        .fontWeight(.semibold)
-                }
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+                restore(from: result)
+            }
+            .alert(backupMessage ?? "", isPresented: Binding(get: { backupMessage != nil },
+                                                             set: { if !$0 { backupMessage = nil } })) {
+                Button("OK", role: .cancel) {}
             }
             .confirmationDialog("Reset settings and exercises? Your saved presets are kept.", isPresented: $confirmingReset,
                                 titleVisibility: .visible) {
@@ -242,8 +289,23 @@ struct SettingsView: View {
                 }
             }
         }
-        .tint(Theme.accent)
-        .preferredColorScheme(.dark)
+        .toolbarBackground(.visible, for: .tabBar)
+    }
+
+    private func restore(from result: Result<URL, Error>) {
+        guard case .success(let url) = result else { return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let decoder = JSONDecoder()
+        guard let data = try? Data(contentsOf: url),
+              let backup = try? decoder.decode(Backup.self, from: data) else {
+            backupMessage = "That file isn't a HIIT Timer backup."
+            return
+        }
+        store.settings = backup.settings
+        history.replace(with: backup.records)
+        Haptics.select()
+        backupMessage = "Restored \(backup.records.count) workouts and your exercises."
     }
 
     private func swatches(_ title: String, colors: [UIColor], selection: Binding<Int>) -> some View {
@@ -282,7 +344,7 @@ struct ReorderView: View {
             List {
                 ForEach(store.settings.exercises) { exercise in
                     HStack(spacing: 12) {
-                        FigureThumbnail(name: exercise.name, style: store.settings.figureStyle)
+                        FigureThumbnail(name: exercise.figureID, style: store.settings.figureStyle)
                             .frame(width: 44, height: 44)
                             .background(Theme.gradient, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         Text(exercise.name)
@@ -365,27 +427,45 @@ struct VoicePickerView: View {
 
 struct HistoryView: View {
     @EnvironmentObject private var history: HistoryStore
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             List {
-                if history.records.isEmpty {
-                    Text("No workouts yet. Finish one and it shows up here.")
-                        .foregroundStyle(.secondary)
-                        .listRowBackground(Theme.card)
-                } else {
-                    Section {
-                        HStack {
-                            stat("\(history.records.count)", "Workouts")
-                            stat("\(history.totalSeconds / 60)", "Minutes")
-                            stat("\(history.currentStreak)", "Day streak")
-                        }
-                        .padding(.vertical, 6)
+                Section {
+                    HStack {
+                        stat("\(history.records.count)", "Workouts")
+                        stat("\(history.totalSeconds / 60)", "Minutes")
+                        stat("\(history.currentStreak)", "Day streak")
                     }
-                    .listRowBackground(Theme.card)
-                    Section("Completed") {
-                        ForEach(history.records) { record in
+                    .padding(.vertical, 6)
+                }
+                .listRowBackground(Theme.card)
+
+                Section("Last 7 days") {
+                    Chart(history.dailyMinutes()) { day in
+                        BarMark(x: .value("Day", day.date, unit: .day),
+                                y: .value("Minutes", day.minutes))
+                            .foregroundStyle(Theme.gradient)
+                            .cornerRadius(6)
+                    }
+                    .chartXAxis {
+                        AxisMarks(values: .stride(by: .day)) { _ in
+                            AxisValueLabel(format: .dateTime.weekday(.narrow))
+                        }
+                    }
+                    .chartYAxisLabel("min")
+                    .frame(height: 170)
+                    .padding(.vertical, 8)
+                }
+                .listRowBackground(Theme.card)
+
+                Section("Workouts") {
+                    if history.records.isEmpty {
+                        Text("No workouts yet. Finish one, or do at least a minute before ending it, and it shows up here.")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(history.records) { record in
+                        HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(record.date.formatted(date: .abbreviated, time: .shortened))
                                     .font(.headline)
@@ -393,22 +473,28 @@ struct HistoryView: View {
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
                             }
+                            Spacer()
+                            if record.completed == false {
+                                Text("Ended early")
+                                    .font(.caption.weight(.semibold))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(Color.white.opacity(0.1), in: Capsule())
+                            } else {
+                                Image(systemName: "checkmark.seal.fill")
+                                    .foregroundStyle(Theme.accent)
+                            }
                         }
-                        .onDelete { history.delete(at: $0) }
                     }
-                    .listRowBackground(Theme.card)
+                    .onDelete { history.delete(at: $0) }
                 }
+                .listRowBackground(Theme.card)
             }
             .scrollContentBackground(.hidden)
             .background(Theme.background.ignoresSafeArea())
-            .navigationTitle("History")
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Done") { dismiss() }
-                }
-            }
+            .navigationTitle("Progress")
         }
-        .tint(Theme.accent)
+        .toolbarBackground(.visible, for: .tabBar)
     }
 
     private func stat(_ value: String, _ label: String) -> some View {
@@ -416,6 +502,7 @@ struct HistoryView: View {
             Text(value)
                 .font(.system(size: 32, weight: .heavy, design: .rounded))
                 .foregroundStyle(Theme.gradient)
+                .monospacedDigit()
             Text(label)
                 .font(.caption)
                 .foregroundStyle(.secondary)

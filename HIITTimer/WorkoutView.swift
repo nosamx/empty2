@@ -178,7 +178,7 @@ struct WorkoutView: View {
     }
 
     private func figureName(for step: WorkoutStep) -> String {
-        step.kind == .work ? step.title : (step.next ?? step.title)
+        step.kind == .work ? step.figure : (step.nextFigure ?? step.figure)
     }
 
     private var finished: some View {

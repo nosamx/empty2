@@ -153,8 +153,10 @@ final class WorkoutEngine: ObservableObject {
     @Published private(set) var isFinished = false
     @Published private(set) var isMuted = false
 
-    /// Called once when a workout runs to the end, with the settings it used.
-    var onFinish: ((WorkoutSettings) -> Void)?
+    /// Called once per workout with the settings it used, the seconds actually done and
+    /// whether it ran to the end. Workouts ended early are reported once at least a minute is done.
+    var onFinish: ((WorkoutSettings, Int, Bool) -> Void)?
+    private var reported = false
 
     private let speaker = Speaker()
     private var current = WorkoutSettings.standard
@@ -214,6 +216,7 @@ final class WorkoutEngine: ObservableObject {
         haptics = settings.hapticsEnabled
         steps = settings.buildSteps()
         isFinished = false
+        reported = false
         isPaused = false
         guard !steps.isEmpty else { return }
         speaker.begin(keepRunning: settings.keepRunningLocked, voiceID: settings.voiceID)
@@ -229,9 +232,23 @@ final class WorkoutEngine: ObservableObject {
     }
 
     func stop() {
+        if timer != nil, !isFinished, !reported {
+            reported = true
+            let done = secondsDone
+            if done >= 60 { onFinish?(current, done, false) }
+        }
         timer?.invalidate()
         timer = nil
         speaker.stop()
+    }
+
+    /// Exercise and rest time completed so far, not counting the get-ready countdown.
+    private var secondsDone: Int {
+        guard steps.indices.contains(index) else { return 0 }
+        let finished = steps[..<index].filter { $0.kind != .prepare }.reduce(0) { $0 + $1.duration }
+        let step = steps[index]
+        let current = step.kind == .prepare ? 0 : Int(Double(step.duration) - remaining(at: Date()))
+        return finished + max(0, current)
     }
 
     func togglePause() {
@@ -328,7 +345,10 @@ final class WorkoutEngine: ObservableObject {
         speaker.speak("Workout complete. Great job!")
         speaker.stop(after: 5)
         if haptics { notifier.notificationOccurred(.success) }
-        onFinish?(current)
+        if !reported {
+            reported = true
+            onFinish?(current, workoutSeconds, true)
+        }
     }
 
     private func tick() {

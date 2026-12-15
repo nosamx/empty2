@@ -8,6 +8,8 @@ struct FigureAnimation {
     var showsGround = true
     var frames: [[CGFloat]]
     var props: [[CGFloat]] = []
+    /// Drawn facing the camera, so limbs are spread sideways rather than in depth.
+    var frontal = false
 }
 
 enum FigureLibrary {

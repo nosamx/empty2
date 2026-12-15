@@ -110,7 +110,7 @@ final class FigureRig {
         platform.isHidden = !animation.showsGround
         // A hanging exercise (pull-ups) is drawn from the front, so its limbs are
         // already spread sideways and need no extra depth.
-        frontal = !animation.showsGround
+        frontal = animation.frontal || !animation.showsGround
         let material = Self.material(UIColor(white: 0.92, alpha: 1), roughness: 0.3)
         for prop in animation.props where prop.count == 4 {
             // Props drawn below the floor are 2D-only hints, like hand-position marks.
@@ -346,6 +346,7 @@ struct Figure3DView: UIViewRepresentable {
             self.yaw = yaw
             let changed = animation.map {
                 $0.frames != new.frames || $0.props != new.props || $0.showsGround != new.showsGround
+                    || $0.frontal != new.frontal
             } ?? true
             if changed { animation = new }
             let stage = self.stage

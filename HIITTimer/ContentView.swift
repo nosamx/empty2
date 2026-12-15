@@ -24,16 +24,18 @@ enum NamePrompt {
 }
 
 enum ActiveSheet: Identifiable {
-    case history, settings, reorder, exercise(UUID)
+    case reorder, exercise(UUID)
 
     var id: String {
         switch self {
-        case .history: return "history"
-        case .settings: return "settings"
         case .reorder: return "reorder"
         case .exercise(let id): return id.uuidString
         }
     }
+}
+
+enum AppTab: Hashable {
+    case workout, progress, settings
 }
 
 struct ContentView: View {
@@ -44,17 +46,45 @@ struct ContentView: View {
     @State private var namePrompt: NamePrompt?
     @State private var promptText = ""
     @State private var sheet: ActiveSheet?
+    @State private var tab = AppTab.workout
 
     private var settings: WorkoutSettings { store.settings }
     private let columns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
 
     var body: some View {
+        TabView(selection: $tab) {
+            home
+                .tabItem { Label("Workout", systemImage: "flame.fill") }
+                .tag(AppTab.workout)
+            HistoryView()
+                .tabItem { Label("Progress", systemImage: "chart.bar.fill") }
+                .tag(AppTab.progress)
+            SettingsView()
+                .tabItem { Label("Settings", systemImage: "gearshape.fill") }
+                .tag(AppTab.settings)
+        }
+        .tint(Theme.accent)
+        .preferredColorScheme(.dark)
+        .fullScreenCover(isPresented: $showingWorkout, onDismiss: { engine.stop() }) {
+            WorkoutView(engine: engine, style: settings.figureStyle)
+        }
+        .onAppear {
+            engine.onFinish = { [history] settings, seconds, completed in
+                history.add(WorkoutRecord(date: Date(), seconds: seconds,
+                                          exercises: settings.activeExercises.count,
+                                          rounds: settings.rounds, completed: completed))
+            }
+        }
+    }
+
+    private var home: some View {
         ZStack {
             Theme.background.ignoresSafeArea()
             ScrollView {
                 VStack(alignment: .leading, spacing: 26) {
                     topBar
                     hero
+                    progressCard
                     presetChips
                     tiles
                     exercisesGrid
@@ -65,8 +95,7 @@ struct ContentView: View {
             }
             .safeAreaInset(edge: .bottom) { startButton }
         }
-        .tint(Theme.accent)
-        .preferredColorScheme(.dark)
+        .toolbarBackground(.visible, for: .tabBar)
         // One alert serves every name prompt; several .alert modifiers on one view are unreliable.
         .alert(namePrompt?.title ?? "", isPresented: promptShown, presenting: namePrompt) { prompt in
             TextField("Name", text: $promptText)
@@ -75,18 +104,8 @@ struct ContentView: View {
         } message: { prompt in
             Text(prompt.message)
         }
-        .fullScreenCover(isPresented: $showingWorkout, onDismiss: { engine.stop() }) {
-            WorkoutView(engine: engine, style: settings.figureStyle)
-        }
         .sheet(item: $sheet) { sheet in
             switch sheet {
-            case .history:
-                HistoryView()
-                    .environmentObject(history)
-                    .preferredColorScheme(.dark)
-            case .settings:
-                SettingsView()
-                    .environmentObject(store)
             case .reorder:
                 ReorderView()
                     .environmentObject(store)
@@ -94,13 +113,6 @@ struct ContentView: View {
                 ExerciseDetailView(exercise: binding(for: id), style: settings.figureStyle) {
                     delete(id)
                 }
-            }
-        }
-        .onAppear {
-            engine.onFinish = { [history] settings in
-                history.add(WorkoutRecord(date: Date(), seconds: settings.totalSeconds,
-                                          exercises: settings.activeExercises.count,
-                                          rounds: settings.rounds))
             }
         }
     }
@@ -126,8 +138,6 @@ struct ContentView: View {
                     .padding(.vertical, 9)
                     .background(Theme.card, in: Capsule())
             }
-            circleButton("clock.arrow.circlepath", label: "History") { sheet = .history }
-            circleButton("gearshape.fill", label: "Settings") { sheet = .settings }
         }
     }
 
@@ -148,7 +158,7 @@ struct ContentView: View {
     }
 
     private var hero: some View {
-        let first = settings.activeExercises.first?.name ?? "Squats"
+        let first = settings.activeExercises.first?.figureID ?? "Squats"
         return HStack(alignment: .center, spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
                 Text("TODAY'S SESSION")
@@ -188,6 +198,47 @@ struct ContentView: View {
         )
         .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
         .shadow(color: Theme.accent2.opacity(0.35), radius: 22, y: 12)
+    }
+
+    private var progressCard: some View {
+        let week = history.thisWeek
+        let minutes = week.reduce(0) { $0 + $1.seconds } / 60
+        return Button {
+            Haptics.tap()
+            tab = .progress
+        } label: {
+            HStack(spacing: 0) {
+                progressStat("\(week.count)", "This week")
+                Divider().frame(height: 34).overlay(Color.white.opacity(0.15))
+                progressStat("\(minutes)", "Minutes")
+                Divider().frame(height: 34).overlay(Color.white.opacity(0.15))
+                progressStat("\(history.currentStreak)", "Day streak")
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.bold))
+                    .foregroundStyle(.secondary)
+                    .padding(.trailing, 14)
+            }
+            .padding(.vertical, 14)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .stroke(Color.white.opacity(0.08), lineWidth: 1)
+            )
+        }
+        .buttonStyle(PressableStyle())
+    }
+
+    private func progressStat(_ value: String, _ label: String) -> some View {
+        VStack(spacing: 2) {
+            Text(value)
+                .font(.system(size: 24, weight: .heavy, design: .rounded))
+                .foregroundStyle(Theme.gradient)
+                .monospacedDigit()
+            Text(label)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private func heroStat(_ text: String, icon: String) -> some View {
@@ -507,7 +558,7 @@ struct ExerciseCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ZStack {
-                FigureThumbnail(name: exercise.name, style: style)
+                FigureThumbnail(name: exercise.figureID, style: style)
                     .padding(4)
                     .frame(maxWidth: .infinity)
                     .aspectRatio(1, contentMode: .fit)

@@ -5,6 +5,11 @@ struct Exercise: Identifiable, Codable, Equatable {
     var name: String
     var duration: Int
     var enabled = true
+    /// An animation picked by the person; nil means "match it from the name".
+    var animationKey: String?
+
+    /// What the 3D figure shows for this exercise.
+    var figureID: String { animationKey.map { "key:" + $0 } ?? name }
 }
 
 struct Preset: Identifiable {
@@ -145,6 +150,9 @@ struct WorkoutStep {
     var title: String
     var duration: Int
     var next: String?
+    /// Figure ids (see `Exercise.figureID`) for this step and the one after it.
+    var figure: String
+    var nextFigure: String?
     var round: Int
     var exerciseNumber: Int
 }
@@ -155,17 +163,22 @@ extension WorkoutSettings {
         guard !active.isEmpty else { return [] }
         var steps = [
             WorkoutStep(kind: .prepare, title: "Get Ready", duration: prepareSeconds,
-                        next: active[0].name, round: 1, exerciseNumber: 0)
+                        next: active[0].name, figure: active[0].figureID, nextFigure: active[0].figureID,
+                        round: 1, exerciseNumber: 0)
         ]
         for round in 1...rounds {
             for (i, exercise) in active.enumerated() {
                 let isLast = round == rounds && i == active.count - 1
-                let next: String? = isLast ? nil : active[(i + 1) % active.count].name
+                let following: Exercise? = isLast ? nil : active[(i + 1) % active.count]
+                let next = following?.name
+                let nextFigure = following?.figureID
                 steps.append(WorkoutStep(kind: .work, title: exercise.name, duration: exercise.duration,
-                                         next: next, round: round, exerciseNumber: i + 1))
+                                         next: next, figure: exercise.figureID, nextFigure: nextFigure,
+                                         round: round, exerciseNumber: i + 1))
                 if !isLast && rest > 0 {
                     steps.append(WorkoutStep(kind: .rest, title: "Rest", duration: rest,
-                                             next: next, round: round, exerciseNumber: i + 1))
+                                             next: next, figure: nextFigure ?? exercise.figureID,
+                                             nextFigure: nextFigure, round: round, exerciseNumber: i + 1))
                 }
             }
         }
@@ -202,6 +215,21 @@ struct WorkoutRecord: Identifiable, Codable {
     var seconds: Int
     var exercises: Int
     var rounds: Int
+    /// False when the workout was ended early. Older records have no value and were complete.
+    var completed: Bool?
+}
+
+struct DayTotal: Identifiable {
+    let date: Date
+    let minutes: Double
+    var id: Date { date }
+}
+
+/// Everything needed to restore the app on another phone or after a reinstall.
+struct Backup: Codable {
+    var settings: WorkoutSettings
+    var records: [WorkoutRecord]
+    var exported: Date
 }
 
 final class HistoryStore: ObservableObject {
@@ -228,6 +256,28 @@ final class HistoryStore: ObservableObject {
     }
 
     var totalSeconds: Int { records.reduce(0) { $0 + $1.seconds } }
+
+    func replace(with records: [WorkoutRecord]) {
+        self.records = records.sorted { $0.date > $1.date }
+        save()
+    }
+
+    /// Workout minutes for each of the last `days` days, oldest first.
+    func dailyMinutes(days: Int = 7) -> [DayTotal] {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        return (0..<days).reversed().compactMap { offset in
+            guard let day = calendar.date(byAdding: .day, value: -offset, to: today) else { return nil }
+            let seconds = records.filter { calendar.isDate($0.date, inSameDayAs: day) }.reduce(0) { $0 + $1.seconds }
+            return DayTotal(date: day, minutes: Double(seconds) / 60)
+        }
+    }
+
+    /// Workouts done since the start of this week.
+    var thisWeek: [WorkoutRecord] {
+        guard let start = Calendar.current.dateInterval(of: .weekOfYear, for: Date())?.start else { return [] }
+        return records.filter { $0.date >= start }
+    }
 
     /// Consecutive days with a workout, ending today (or yesterday, so the streak survives until tonight).
     var currentStreak: Int {
