@@ -9,7 +9,13 @@ on:
 
 jobs:
   build:
-    runs-on: macos-15
+    # Apple-silicon and Intel Macs are separate pools on GitHub; trying both means
+    # one busy pool doesn't block the build. Either one produces the same IPA.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
 
@@ -38,5 +44,5 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: HIITTimer-ipa
+          name: HIITTimer-ipa-${{ matrix.runner }}
           path: HIITTimer.ipa
