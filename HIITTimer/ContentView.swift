@@ -1,7 +1,39 @@
 import SwiftUI
 
-struct ExerciseSelection: Identifiable {
-    let id: UUID
+/// Every pop-up screen on the home page. A single `.sheet(item:)` drives them all, because
+/// several `.sheet` modifiers on one view don't reliably present.
+/// What the shared name prompt is asking for.
+enum NamePrompt {
+    case newExercise, newPreset, renamePreset(UUID)
+
+    var title: String {
+        switch self {
+        case .newExercise: return "New Exercise"
+        case .newPreset: return "Save as Preset"
+        case .renamePreset: return "Rename Preset"
+        }
+    }
+
+    var message: String {
+        switch self {
+        case .newExercise: return "Names like \"jump squats\" or \"push ups\" get a matching 3D animation."
+        case .newPreset: return "Saves your exercises, their order and lengths, rest, rounds and get-ready time."
+        case .renamePreset: return "Choose a new name."
+        }
+    }
+}
+
+enum ActiveSheet: Identifiable {
+    case history, settings, reorder, exercise(UUID)
+
+    var id: String {
+        switch self {
+        case .history: return "history"
+        case .settings: return "settings"
+        case .reorder: return "reorder"
+        case .exercise(let id): return id.uuidString
+        }
+    }
 }
 
 struct ContentView: View {
@@ -9,12 +41,9 @@ struct ContentView: View {
     @EnvironmentObject private var history: HistoryStore
     @StateObject private var engine = WorkoutEngine()
     @State private var showingWorkout = false
-    @State private var showingHistory = false
-    @State private var showingSettings = false
-    @State private var showingReorder = false
-    @State private var addingExercise = false
-    @State private var newExerciseName = ""
-    @State private var selected: ExerciseSelection?
+    @State private var namePrompt: NamePrompt?
+    @State private var promptText = ""
+    @State private var sheet: ActiveSheet?
 
     private var settings: WorkoutSettings { store.settings }
     private let columns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
@@ -38,41 +67,33 @@ struct ContentView: View {
         }
         .tint(Theme.accent)
         .preferredColorScheme(.dark)
-        .alert("New Exercise", isPresented: $addingExercise) {
-            TextField("Name", text: $newExerciseName)
-            Button("Add") {
-                let name = newExerciseName.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !name.isEmpty {
-                    let exercise = Exercise(name: name, duration: WorkoutSettings.defaultDuration)
-                    withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
-                        store.settings.exercises.append(exercise)
-                    }
-                    selected = ExerciseSelection(id: exercise.id)
-                }
-            }
+        // One alert serves every name prompt; several .alert modifiers on one view are unreliable.
+        .alert(namePrompt?.title ?? "", isPresented: promptShown, presenting: namePrompt) { prompt in
+            TextField("Name", text: $promptText)
+            Button("Save") { commitName(for: prompt) }
             Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Names like \"jump squats\" or \"push ups\" get a matching 3D animation.")
+        } message: { prompt in
+            Text(prompt.message)
         }
         .fullScreenCover(isPresented: $showingWorkout, onDismiss: { engine.stop() }) {
             WorkoutView(engine: engine, style: settings.figureStyle)
         }
-        .sheet(isPresented: $showingHistory) {
-            HistoryView()
-                .environmentObject(history)
-                .preferredColorScheme(.dark)
-        }
-        .sheet(isPresented: $showingSettings) {
-            SettingsView()
-                .environmentObject(store)
-        }
-        .sheet(isPresented: $showingReorder) {
-            ReorderView()
-                .environmentObject(store)
-        }
-        .sheet(item: $selected) { selection in
-            ExerciseDetailView(exercise: binding(for: selection.id), style: settings.figureStyle) {
-                delete(selection.id)
+        .sheet(item: $sheet) { sheet in
+            switch sheet {
+            case .history:
+                HistoryView()
+                    .environmentObject(history)
+                    .preferredColorScheme(.dark)
+            case .settings:
+                SettingsView()
+                    .environmentObject(store)
+            case .reorder:
+                ReorderView()
+                    .environmentObject(store)
+            case .exercise(let id):
+                ExerciseDetailView(exercise: binding(for: id), style: settings.figureStyle) {
+                    delete(id)
+                }
             }
         }
         .onAppear {
@@ -105,8 +126,8 @@ struct ContentView: View {
                     .padding(.vertical, 9)
                     .background(Theme.card, in: Capsule())
             }
-            circleButton("clock.arrow.circlepath", label: "History") { showingHistory = true }
-            circleButton("gearshape.fill", label: "Settings") { showingSettings = true }
+            circleButton("clock.arrow.circlepath", label: "History") { sheet = .history }
+            circleButton("gearshape.fill", label: "Settings") { sheet = .settings }
         }
     }
 
@@ -178,32 +199,87 @@ struct ContentView: View {
 
     private var presetChips: some View {
         VStack(alignment: .leading, spacing: 10) {
-            sectionTitle("Quick presets")
+            sectionTitle("Presets")
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    ForEach(WorkoutSettings.presets) { preset in
-                        let selected = isSelected(preset)
-                        Button {
-                            Haptics.tap()
-                            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                                store.settings.apply(preset)
-                            }
-                        } label: {
-                            Text(preset.name)
-                                .font(.subheadline.weight(.semibold))
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 10)
-                                .background(selected ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Theme.card),
-                                            in: Capsule())
-                                .overlay(Capsule().stroke(Color.white.opacity(selected ? 0 : 0.08), lineWidth: 1))
-                                .foregroundStyle(.white)
+                    Button {
+                        Haptics.tap()
+                        ask(.newPreset)
+                    } label: {
+                        Label("Save current", systemImage: "plus")
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .foregroundStyle(.white)
+                            .overlay(
+                                Capsule().strokeBorder(Color.white.opacity(0.35),
+                                                       style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                            )
+                    }
+                    .buttonStyle(PressableStyle())
+
+                    ForEach(settings.customPresets) { preset in
+                        chip(preset.name, icon: "star.fill", selected: settings.matches(preset)) {
+                            store.settings.apply(preset)
                         }
-                        .buttonStyle(PressableStyle())
+                        .contextMenu {
+                            Text("\(preset.exercises.filter { $0.enabled }.count) exercises · \(formatTime(preset.totalSeconds))")
+                            Button {
+                                Haptics.select()
+                                store.settings.updateCustomPreset(preset.id)
+                            } label: {
+                                Label("Update with current workout", systemImage: "arrow.triangle.2.circlepath")
+                            }
+                            Button {
+                                ask(.renamePreset(preset.id), text: preset.name)
+                            } label: {
+                                Label("Rename", systemImage: "pencil")
+                            }
+                            Button(role: .destructive) {
+                                withAnimation { store.settings.customPresets.removeAll { $0.id == preset.id } }
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+                        }
+                    }
+
+                    ForEach(WorkoutSettings.presets) { preset in
+                        chip(preset.name, icon: nil, selected: isSelected(preset)) {
+                            store.settings.apply(preset)
+                        }
                     }
                 }
                 .padding(.vertical, 2)
             }
+            if !settings.customPresets.isEmpty {
+                Text("Press and hold a saved preset to update, rename or delete it.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
         }
+    }
+
+    private func chip(_ title: String, icon: String?, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.tap()
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { action() }
+        } label: {
+            HStack(spacing: 6) {
+                if let icon {
+                    Image(systemName: icon)
+                        .font(.caption)
+                }
+                Text(title)
+                    .lineLimit(1)
+            }
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(selected ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Theme.card), in: Capsule())
+            .overlay(Capsule().stroke(Color.white.opacity(selected ? 0 : 0.08), lineWidth: 1))
+            .foregroundStyle(.white)
+        }
+        .buttonStyle(PressableStyle())
     }
 
     private func isSelected(_ preset: Preset) -> Bool {
@@ -256,7 +332,7 @@ struct ContentView: View {
                 Spacer()
                 Button {
                     Haptics.tap()
-                    showingReorder = true
+                    sheet = .reorder
                 } label: {
                     Label("Reorder", systemImage: "arrow.up.arrow.down")
                         .font(.subheadline.weight(.semibold))
@@ -264,20 +340,30 @@ struct ContentView: View {
             }
             LazyVGrid(columns: columns, spacing: 14) {
                 ForEach(settings.exercises) { exercise in
-                    Button {
-                        Haptics.tap()
-                        selected = ExerciseSelection(id: exercise.id)
-                    } label: {
-                        ExerciseCard(exercise: exercise, style: settings.figureStyle)
-                    }
-                    .buttonStyle(PressableStyle())
-                    .contextMenu {
+                    ZStack(alignment: .topTrailing) {
+                        Button {
+                            Haptics.tap()
+                            sheet = .exercise(exercise.id)
+                        } label: {
+                            ExerciseCard(exercise: exercise, style: settings.figureStyle)
+                        }
+                        .buttonStyle(PressableStyle())
+                        // A sibling of the card button (not inside it) so it gets its own taps.
                         Button {
                             toggle(exercise.id)
                         } label: {
-                            Label(exercise.enabled ? "Skip" : "Include",
-                                  systemImage: exercise.enabled ? "minus.circle" : "checkmark.circle")
+                            Image(systemName: exercise.enabled ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 30, weight: .semibold))
+                                .foregroundStyle(exercise.enabled ? Theme.accent : Color.white.opacity(0.85))
+                                .background(Circle().fill(exercise.enabled ? Color.white : Color.black.opacity(0.35)).padding(2))
+                                .frame(width: 48, height: 48)
+                                .contentShape(Rectangle())
                         }
+                        .buttonStyle(PressableStyle())
+                        .padding(8)
+                        .accessibilityLabel(exercise.enabled ? "Skip \(exercise.name)" : "Include \(exercise.name)")
+                    }
+                    .contextMenu {
                         Button(role: .destructive) {
                             delete(exercise.id)
                         } label: {
@@ -287,7 +373,7 @@ struct ContentView: View {
                 }
                 addCard
             }
-            Text("Tap a card to see it in 3D and set its length. Press and hold to skip or delete.")
+            Text("Tap the circle to include or skip an exercise. Tap a card to see it in 3D and set its length. Press and hold to delete.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
@@ -296,8 +382,7 @@ struct ContentView: View {
     private var addCard: some View {
         Button {
             Haptics.tap()
-            newExerciseName = ""
-            addingExercise = true
+            ask(.newExercise)
         } label: {
             VStack(spacing: 10) {
                 Image(systemName: "plus")
@@ -356,6 +441,38 @@ struct ContentView: View {
 
     // MARK: Editing
 
+    private var promptShown: Binding<Bool> {
+        Binding(get: { namePrompt != nil }, set: { if !$0 { namePrompt = nil } })
+    }
+
+    private func ask(_ prompt: NamePrompt, text: String = "") {
+        promptText = text
+        namePrompt = prompt
+    }
+
+    private func commitName(for prompt: NamePrompt) {
+        let name = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        switch prompt {
+        case .newExercise:
+            let exercise = Exercise(name: name, duration: WorkoutSettings.defaultDuration)
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
+                store.settings.exercises.append(exercise)
+            }
+            // Let the alert finish closing before the detail sheet opens.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                sheet = .exercise(exercise.id)
+            }
+        case .newPreset:
+            Haptics.select()
+            withAnimation { store.settings.saveCustomPreset(named: name) }
+        case .renamePreset(let id):
+            if let i = store.settings.customPresets.firstIndex(where: { $0.id == id }) {
+                store.settings.customPresets[i].name = name
+            }
+        }
+    }
+
     private func binding(for id: UUID) -> Binding<Exercise> {
         Binding(
             get: {
@@ -389,7 +506,7 @@ struct ExerciseCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ZStack(alignment: .topTrailing) {
+            ZStack {
                 FigureThumbnail(name: exercise.name, style: style)
                     .padding(4)
                     .frame(maxWidth: .infinity)
@@ -399,11 +516,6 @@ struct ExerciseCard: View {
                                        startPoint: .topLeading, endPoint: .bottomTrailing),
                         in: RoundedRectangle(cornerRadius: 18, style: .continuous)
                     )
-                Image(systemName: exercise.enabled ? "checkmark.circle.fill" : "minus.circle.fill")
-                    .font(.title3)
-                    .foregroundStyle(exercise.enabled ? Theme.accent : Color.gray)
-                    .background(Circle().fill(Color.white).padding(3))
-                    .padding(8)
             }
             Text(exercise.name)
                 .font(.system(.subheadline, design: .rounded).weight(.bold))
@@ -425,7 +537,7 @@ struct ExerciseCard: View {
                 .stroke(Color.white.opacity(0.08), lineWidth: 1)
         )
         .saturation(exercise.enabled ? 1 : 0)
-        .opacity(exercise.enabled ? 1 : 0.5)
+        .opacity(exercise.enabled ? 1 : 0.45)
         .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 }

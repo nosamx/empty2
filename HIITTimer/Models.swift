@@ -14,6 +14,23 @@ struct Preset: Identifiable {
     var id: String { name }
 }
 
+/// A whole workout the person saved under a name.
+struct CustomPreset: Identifiable, Codable, Equatable {
+    var id = UUID()
+    var name: String
+    var exercises: [Exercise]
+    var rest: Int
+    var rounds: Int
+    var prepareSeconds: Int
+
+    var totalSeconds: Int {
+        var copy = WorkoutSettings(exercises: exercises)
+        copy.rest = rest
+        copy.rounds = rounds
+        return copy.totalSeconds
+    }
+}
+
 struct WorkoutSettings: Codable, Equatable {
     var exercises: [Exercise]
     var rest = 15
@@ -27,6 +44,7 @@ struct WorkoutSettings: Codable, Equatable {
     var keepRunningLocked = true
     var figureSkin = 1
     var figureOutfit = 0
+    var customPresets: [CustomPreset] = []
 
     static let defaultDuration = 40
 
@@ -68,6 +86,7 @@ struct WorkoutSettings: Codable, Equatable {
         keepRunningLocked = try c.decodeIfPresent(Bool.self, forKey: .keepRunningLocked) ?? true
         figureSkin = try c.decodeIfPresent(Int.self, forKey: .figureSkin) ?? 1
         figureOutfit = try c.decodeIfPresent(Int.self, forKey: .figureOutfit) ?? 0
+        customPresets = try c.decodeIfPresent([CustomPreset].self, forKey: .customPresets) ?? []
     }
 
     var figureStyle: FigureStyle { FigureStyle(skin: figureSkin, outfit: figureOutfit) }
@@ -81,6 +100,32 @@ struct WorkoutSettings: Codable, Equatable {
         let work = active.reduce(0) { $0 + $1.duration } * rounds
         let rests = (active.count * rounds - 1) * rest
         return work + rests
+    }
+
+    mutating func saveCustomPreset(named name: String) {
+        customPresets.append(CustomPreset(name: name, exercises: exercises, rest: rest,
+                                          rounds: rounds, prepareSeconds: prepareSeconds))
+    }
+
+    /// Overwrites a saved preset with the workout as it is set up now.
+    mutating func updateCustomPreset(_ id: UUID) {
+        guard let i = customPresets.firstIndex(where: { $0.id == id }) else { return }
+        customPresets[i].exercises = exercises
+        customPresets[i].rest = rest
+        customPresets[i].rounds = rounds
+        customPresets[i].prepareSeconds = prepareSeconds
+    }
+
+    mutating func apply(_ preset: CustomPreset) {
+        exercises = preset.exercises
+        rest = preset.rest
+        rounds = preset.rounds
+        prepareSeconds = preset.prepareSeconds
+    }
+
+    func matches(_ preset: CustomPreset) -> Bool {
+        exercises == preset.exercises && rest == preset.rest && rounds == preset.rounds
+            && prepareSeconds == preset.prepareSeconds
     }
 
     mutating func apply(_ preset: Preset) {

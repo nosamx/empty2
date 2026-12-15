@@ -277,13 +277,16 @@ final class FigureStage {
     }
 }
 
-/// A live, animated 3D athlete.
+/// A live, animated 3D athlete. It never takes touches itself, so scrolling and
+/// pull-to-dismiss keep working; callers rotate it by passing `yaw`.
 struct Figure3DView: UIViewRepresentable {
     let animation: FigureAnimation
     var style: FigureStyle
     var paused = false
-    /// Lets the person drag to spin the model around.
-    var interactive = false
+    /// Extra rotation around the athlete, in radians.
+    var yaw: Float = 0
+    /// Gently swings the camera back and forth.
+    var autoOrbit = true
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -293,19 +296,16 @@ struct Figure3DView: UIViewRepresentable {
         view.antialiasingMode = .multisampling4X
         view.preferredFramesPerSecond = 60
         view.rendersContinuously = true
+        view.isUserInteractionEnabled = false
         context.coordinator.attach(to: view, animation: animation, style: style)
         view.delegate = context.coordinator
         view.isPlaying = true
-        view.allowsCameraControl = interactive
-        view.isUserInteractionEnabled = interactive
         return view
     }
 
     func updateUIView(_ view: SCNView, context: Context) {
         context.coordinator.update(view: view, animation: animation, style: style,
-                                   paused: paused, orbit: !interactive)
-        view.allowsCameraControl = interactive
-        view.isUserInteractionEnabled = interactive
+                                   paused: paused, orbit: autoOrbit, yaw: yaw)
     }
 
     static func dismantleUIView(_ view: SCNView, coordinator: Coordinator) {
@@ -319,6 +319,7 @@ struct Figure3DView: UIViewRepresentable {
         private var style: FigureStyle?
         private var paused = false
         private var orbit = true
+        private var yaw: Float = 0
         private var stage: FigureStage?
         private var clock: Double = 0
         private var lastTime: TimeInterval?
@@ -335,13 +336,14 @@ struct Figure3DView: UIViewRepresentable {
         }
 
         func update(view: SCNView, animation new: FigureAnimation, style newStyle: FigureStyle,
-                    paused: Bool, orbit: Bool) {
+                    paused: Bool, orbit: Bool, yaw: Float) {
             if newStyle != style {
                 attach(to: view, animation: new, style: newStyle)
             }
             lock.lock()
             self.paused = paused
             self.orbit = orbit
+            self.yaw = yaw
             let changed = animation.map {
                 $0.frames != new.frames || $0.props != new.props || $0.showsGround != new.showsGround
             } ?? true
@@ -356,6 +358,7 @@ struct Figure3DView: UIViewRepresentable {
             let animation = self.animation
             let paused = self.paused
             let orbit = self.orbit
+            let yaw = self.yaw
             let stage = self.stage
             lock.unlock()
             let delta = lastTime.map { time - $0 } ?? 0
@@ -363,9 +366,8 @@ struct Figure3DView: UIViewRepresentable {
             if !paused { clock += min(max(delta, 0), 0.1) }
             guard let animation, let stage else { return }
             stage.rig.apply(animation.pose(at: clock))
-            if orbit {
-                FigureStage.placeCamera(stage.camera, azimuth: 0.5 + Float(sin(time * 0.35)) * 0.3)
-            }
+            let sway: Float = orbit ? Float(sin(time * 0.35)) * 0.3 : 0
+            FigureStage.placeCamera(stage.camera, azimuth: 0.5 + yaw + sway)
         }
     }
 }

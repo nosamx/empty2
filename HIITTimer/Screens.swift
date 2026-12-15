@@ -6,8 +6,22 @@ struct ExerciseDetailView: View {
     let style: FigureStyle
     let onDelete: () -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var yaw: Float = 0
+    @State private var dragStartYaw: Float?
 
     private let quickDurations = [20, 30, 40, 45, 60]
+
+    /// Rotates the model on sideways drags only, so pulling down still closes the sheet.
+    private var rotateGesture: some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { value in
+                guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                let start = dragStartYaw ?? yaw
+                if dragStartYaw == nil { dragStartYaw = yaw }
+                yaw = start + Float(value.translation.width / 110)
+            }
+            .onEnded { _ in dragStartYaw = nil }
+    }
 
     private var durationSlider: Binding<Double> {
         Binding(get: { Double(exercise.duration) }, set: { exercise.duration = Int($0) })
@@ -19,8 +33,8 @@ struct ExerciseDetailView: View {
                 ZStack(alignment: .bottom) {
                     Theme.gradient
                     Figure3DView(animation: FigureLibrary.animation(for: exercise.name), style: style,
-                                 interactive: true)
-                    Label("Drag to rotate · pinch to zoom", systemImage: "hand.draw.fill")
+                                 yaw: yaw, autoOrbit: false)
+                    Label("Swipe sideways to rotate · double-tap to reset", systemImage: "hand.draw.fill")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 12)
@@ -28,6 +42,27 @@ struct ExerciseDetailView: View {
                         .background(.ultraThinMaterial, in: Capsule())
                         .padding(.bottom, 14)
                         .allowsHitTesting(false)
+                }
+                .overlay(alignment: .topTrailing) {
+                    Button {
+                        Haptics.tap()
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 36, height: 36)
+                            .background(.ultraThinMaterial, in: Circle())
+                    }
+                    .buttonStyle(PressableStyle())
+                    .padding(12)
+                    .accessibilityLabel("Close")
+                }
+                .contentShape(Rectangle())
+                .simultaneousGesture(rotateGesture)
+                .onTapGesture(count: 2) {
+                    Haptics.select()
+                    withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) { yaw = 0 }
                 }
                 .frame(height: 360)
                 .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
@@ -197,10 +232,13 @@ struct SettingsView: View {
                         .fontWeight(.semibold)
                 }
             }
-            .confirmationDialog("Reset all settings and exercises?", isPresented: $confirmingReset,
+            .confirmationDialog("Reset settings and exercises? Your saved presets are kept.", isPresented: $confirmingReset,
                                 titleVisibility: .visible) {
                 Button("Reset", role: .destructive) {
-                    store.settings = .standard
+                    // Saved presets are kept; everything else goes back to the defaults.
+                    var fresh = WorkoutSettings.standard
+                    fresh.customPresets = store.settings.customPresets
+                    store.settings = fresh
                 }
             }
         }
