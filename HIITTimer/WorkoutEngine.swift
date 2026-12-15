@@ -23,14 +23,14 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         synthesizer.delegate = self
     }
 
-    func begin(keepRunning: Bool) {
+    func begin(keepRunning: Bool, voiceID: String?) {
         queue.async { [self] in
             runID += 1
             generation += 1
             ducking = false
             let session = AVAudioSession.sharedInstance()
             try? session.setCategory(.playback, mode: .voicePrompt, options: [.mixWithOthers])
-            if voice == nil { voice = Self.bestVoice() }
+            voice = VoiceCatalog.voice(id: voiceID) ?? VoiceCatalog.best()
             if keepRunning {
                 try? session.setActive(true)
                 startKeepAlive()
@@ -128,14 +128,6 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         queue.async { [weak self] in self?.releaseSoon() }
     }
 
-    /// The highest-quality English voice installed (Premium and Enhanced voices
-    /// sound much better and can be downloaded in Settings > Accessibility > Spoken Content).
-    private static func bestVoice() -> AVSpeechSynthesisVoice? {
-        let english = AVSpeechSynthesisVoice.speechVoices().filter { $0.language == "en-US" }
-        return english.max { $0.quality.rawValue < $1.quality.rawValue }
-            ?? AVSpeechSynthesisVoice(language: "en-US")
-    }
-
     /// One second of 8 kHz mono silence, as a WAV file.
     private static func silentWAV() -> Data {
         let sampleRate: UInt32 = 8000
@@ -201,6 +193,12 @@ final class WorkoutEngine: ObservableObject {
         return secondsLeft + steps[(index + 1)...].reduce(0) { $0 + $1.duration }
     }
 
+    /// The next few exercises after the current step.
+    var upcoming: [String] {
+        guard steps.indices.contains(index) else { return [] }
+        return steps[(index + 1)...].filter { $0.kind == .work }.prefix(3).map(\.title)
+    }
+
     var overallProgress: Double {
         let total = steps.reduce(0) { $0 + $1.duration }
         guard total > 0 else { return 0 }
@@ -218,7 +216,7 @@ final class WorkoutEngine: ObservableObject {
         isFinished = false
         isPaused = false
         guard !steps.isEmpty else { return }
-        speaker.begin(keepRunning: settings.keepRunningLocked)
+        speaker.begin(keepRunning: settings.keepRunningLocked, voiceID: settings.voiceID)
         lightImpact.prepare()
         heavyImpact.prepare()
         notifier.prepare()

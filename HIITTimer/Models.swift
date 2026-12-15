@@ -20,7 +20,8 @@ struct WorkoutSettings: Codable, Equatable {
     var rounds = 1
     var prepareSeconds = 10
     var voiceEnabled = true
-    var voiceRate = 0.52
+    var voiceRate = 0.5
+    var voiceID: String?
     var halfwayCallout = true
     var hapticsEnabled = true
     var keepRunningLocked = true
@@ -58,7 +59,8 @@ struct WorkoutSettings: Codable, Equatable {
         rounds = try c.decodeIfPresent(Int.self, forKey: .rounds) ?? 1
         prepareSeconds = try c.decodeIfPresent(Int.self, forKey: .prepareSeconds) ?? 10
         voiceEnabled = try c.decodeIfPresent(Bool.self, forKey: .voiceEnabled) ?? true
-        voiceRate = try c.decodeIfPresent(Double.self, forKey: .voiceRate) ?? 0.52
+        voiceRate = try c.decodeIfPresent(Double.self, forKey: .voiceRate) ?? 0.5
+        voiceID = try c.decodeIfPresent(String.self, forKey: .voiceID)
         halfwayCallout = try c.decodeIfPresent(Bool.self, forKey: .halfwayCallout) ?? true
         hapticsEnabled = try c.decodeIfPresent(Bool.self, forKey: .hapticsEnabled) ?? true
         keepRunningLocked = try c.decodeIfPresent(Bool.self, forKey: .keepRunningLocked) ?? true
