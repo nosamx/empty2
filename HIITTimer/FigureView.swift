@@ -251,4 +251,3 @@ extension FigureAnimation {
         return frames[i] + depth[i]
     }
 }
-}
