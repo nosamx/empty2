@@ -10,6 +10,8 @@ struct FigureAnimation {
     var props: [[CGFloat]] = []
     /// Drawn facing the camera, so limbs are spread sideways rather than in depth.
     var frontal = false
+    /// Optional per-frame joint depths (13 values), toward the camera, in grid units.
+    var depth: [[CGFloat]] = []
 }
 
 enum FigureLibrary {

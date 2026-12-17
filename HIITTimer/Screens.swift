@@ -129,6 +129,20 @@ struct ExerciseDetailView: View {
                 .padding(16)
                 .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
 
+                if let tip = FormTips.tip(for: FigureLibrary.key(for: exercise.figureID)) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("How to", systemImage: "lightbulb.fill")
+                            .font(.headline)
+                        Text(tip)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                }
+
                 Toggle(isOn: $exercise.enabled) {
                     Label("Include in workout", systemImage: "checkmark.circle.fill")
                         .font(.headline)

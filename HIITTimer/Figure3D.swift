@@ -161,7 +161,10 @@ final class FigureRig {
     }
 
     private static func joints(from v: [CGFloat], frontal: Bool) -> [simd_float3] {
-        func p(_ i: Int, _ z: Float) -> simd_float3 { point(v[i * 2], v[i * 2 + 1], z) }
+        let hasDepth = v.count >= 39
+        func p(_ i: Int, _ z: Float) -> simd_float3 {
+            point(v[i * 2], v[i * 2 + 1], z + (hasDepth ? Float(v[26 + i]) / 25 : 0))
+        }
         let shoulder: Float = 0.21
         let limbs: Float = frontal ? 0.03 : 0.21
         let hip: Float = frontal ? 0.03 : 0.13
@@ -346,7 +349,7 @@ struct Figure3DView: UIViewRepresentable {
             self.yaw = yaw
             let changed = animation.map {
                 $0.frames != new.frames || $0.props != new.props || $0.showsGround != new.showsGround
-                    || $0.frontal != new.frontal
+                    || $0.frontal != new.frontal || $0.depth != new.depth
             } ?? true
             if changed { animation = new }
             let stage = self.stage

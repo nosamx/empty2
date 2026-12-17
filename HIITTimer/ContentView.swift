@@ -24,12 +24,13 @@ enum NamePrompt {
 }
 
 enum ActiveSheet: Identifiable {
-    case reorder, exercise(UUID)
+    case reorder, exercise(UUID), program(String)
 
     var id: String {
         switch self {
         case .reorder: return "reorder"
         case .exercise(let id): return id.uuidString
+        case .program(let id): return "program-" + id
         }
     }
 }
@@ -85,6 +86,7 @@ struct ContentView: View {
                     topBar
                     hero
                     progressCard
+                    programsRow
                     presetChips
                     tiles
                     exercisesGrid
@@ -112,6 +114,21 @@ struct ContentView: View {
             case .exercise(let id):
                 ExerciseDetailView(exercise: binding(for: id), style: settings.figureStyle) {
                     delete(id)
+                }
+            case .program(let id):
+                if let program = WorkoutProgram.all.first(where: { $0.id == id }) {
+                    ProgramDetailView(program: program, style: settings.figureStyle) {
+                        load(program)
+                    } onStart: {
+                        load(program)
+                        self.sheet = nil
+                        // Let the sheet finish closing before the workout screen covers it.
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                            engine.start(with: store.settings)
+                            showingWorkout = true
+                        }
+                    }
+                    .environmentObject(store)
                 }
             }
         }
@@ -246,6 +263,35 @@ struct ContentView: View {
             .font(.subheadline.weight(.semibold))
             .lineLimit(1)
             .minimumScaleFactor(0.8)
+    }
+
+    private var programsRow: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            sectionTitle("Programs")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    ForEach(WorkoutProgram.all) { program in
+                        Button {
+                            Haptics.tap()
+                            sheet = .program(program.id)
+                        } label: {
+                            ProgramCard(program: program, selected: settings.isLoaded(program),
+                                        style: settings.figureStyle)
+                        }
+                        .buttonStyle(PressableStyle())
+                    }
+                }
+                .padding(.vertical, 2)
+                .padding(.horizontal, 20)
+            }
+            .padding(.horizontal, -20)
+        }
+    }
+
+    private func load(_ program: WorkoutProgram) {
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+            store.settings.load(program)
+        }
     }
 
     private var presetChips: some View {
