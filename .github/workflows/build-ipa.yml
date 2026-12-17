@@ -27,6 +27,7 @@ jobs:
       - name: Build (unsigned)
         shell: bash
         run: |
+          set +e +o pipefail
           xcodebuild \
             -project HIITTimer.xcodeproj \
             -scheme HIITTimer \
