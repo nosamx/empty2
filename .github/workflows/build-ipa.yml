@@ -25,6 +25,7 @@ jobs:
           xcodegen generate
 
       - name: Build (unsigned)
+        shell: bash
         run: |
           xcodebuild \
             -project HIITTimer.xcodeproj \
@@ -34,7 +35,13 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            build
+            build 2>&1 | tee build.log
+          status=${PIPESTATUS[0]}
+          # Show compiler errors as annotations, readable without downloading the log.
+          grep -E "error:" build.log | sort -u | head -40 | while IFS= read -r line; do
+            echo "::error::$line"
+          done
+          exit $status
 
       - name: Package IPA
         run: |
