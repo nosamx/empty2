@@ -108,9 +108,8 @@ final class FigureRig {
     func setScenery(for animation: FigureAnimation) {
         scenery.childNodes.forEach { $0.removeFromParentNode() }
         platform.isHidden = !animation.showsGround
-        // A hanging exercise (pull-ups) is drawn from the front, so its limbs are
-        // already spread sideways and need no extra depth.
-        frontal = animation.frontal || !animation.showsGround
+        // Figures facing the camera spread shoulders and hips sideways instead of in depth.
+        frontal = animation.frontal
         let material = Self.material(UIColor(white: 0.92, alpha: 1), roughness: 0.3)
         for prop in animation.props where prop.count == 4 {
             // Props drawn below the floor are 2D-only hints, like hand-position marks.
@@ -160,22 +159,35 @@ final class FigureRig {
         simd_float3((Float(x) - 50) / 25, (91 - Float(y)) / 25, z)
     }
 
+    /// The 17 rig points. Side-on figures spread their left and right limbs in depth;
+    /// figures that face the camera place shoulders and hips sideways across the body.
     private static func joints(from v: [CGFloat], frontal: Bool) -> [simd_float3] {
-        let hasDepth = v.count >= 39
-        func p(_ i: Int, _ z: Float) -> simd_float3 {
-            point(v[i * 2], v[i * 2 + 1], z + (hasDepth ? Float(v[26 + i]) / 25 : 0))
+        let pose = Skeleton(v).joints
+        func rig(_ g: SIMD3<Float>, _ dz: Float = 0) -> simd_float3 {
+            simd_float3((g.x - 50) / 25, (91 - g.y) / 25, g.z / 25 + dz)
         }
         let shoulder: Float = 0.21
-        let limbs: Float = frontal ? 0.03 : 0.21
-        let hip: Float = frontal ? 0.03 : 0.13
+        let hip: Float = 0.13
+        if frontal {
+            let side = Skeleton(joints: pose).side
+            let sw = side * Skeleton.shoulderHalfWidth, hw = side * Skeleton.hipHalfWidth
+            return [
+                rig(pose[0]), rig(pose[1]), rig(pose[2]),
+                rig(pose[1] + sw), rig(pose[1] - sw),
+                rig(pose[2] + hw), rig(pose[2] - hw),
+                rig(pose[5]), rig(pose[6]), rig(pose[3]), rig(pose[4]),
+                rig(pose[10]), rig(pose[11]), rig(pose[12]),
+                rig(pose[7]), rig(pose[8]), rig(pose[9]),
+            ]
+        }
         return [
-            p(0, 0), p(1, 0), p(2, 0),
-            p(1, shoulder), p(1, -shoulder),
-            p(2, hip), p(2, -hip),
-            p(5, limbs), p(6, limbs),
-            p(3, -limbs), p(4, -limbs),
-            p(10, hip), p(11, hip), p(12, hip),
-            p(7, -hip), p(8, -hip), p(9, -hip),
+            rig(pose[0]), rig(pose[1]), rig(pose[2]),
+            rig(pose[1], shoulder), rig(pose[1], -shoulder),
+            rig(pose[2], hip), rig(pose[2], -hip),
+            rig(pose[5], shoulder), rig(pose[6], shoulder),
+            rig(pose[3], -shoulder), rig(pose[4], -shoulder),
+            rig(pose[10], hip), rig(pose[11], hip), rig(pose[12], hip),
+            rig(pose[7], -hip), rig(pose[8], -hip), rig(pose[9], -hip),
         ]
     }
 
@@ -349,7 +361,7 @@ struct Figure3DView: UIViewRepresentable {
             self.yaw = yaw
             let changed = animation.map {
                 $0.frames != new.frames || $0.props != new.props || $0.showsGround != new.showsGround
-                    || $0.frontal != new.frontal || $0.depth != new.depth
+                    || $0.frontal != new.frontal || $0.depth != new.depth || $0.beats != new.beats
             } ?? true
             if changed { animation = new }
             let stage = self.stage
