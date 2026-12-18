@@ -24,11 +24,9 @@ struct WorkoutProgram: Identifiable {
         items.map { Exercise(name: $0.name, duration: $0.seconds ?? work, animationKey: $0.key) }
     }
 
-    var preset: CustomPreset {
+    func preset(with exercises: [Exercise]) -> CustomPreset {
         CustomPreset(name: name, exercises: exercises, rest: rest, rounds: rounds, prepareSeconds: prepare)
     }
-
-    var totalSeconds: Int { preset.totalSeconds }
 }
 
 extension WorkoutProgram {
@@ -167,6 +165,42 @@ extension WorkoutProgram {
 }
 
 extension WorkoutSettings {
+    /// The program's exercises, with the person's edits if they made any.
+    func exercises(for program: WorkoutProgram) -> [Exercise] {
+        programEdits[program.id] ?? program.exercises
+    }
+
+    func preset(for program: WorkoutProgram) -> CustomPreset {
+        program.preset(with: exercises(for: program))
+    }
+
+    func isEdited(_ program: WorkoutProgram) -> Bool {
+        programEdits[program.id] != nil
+    }
+
+    /// Saves a personal version of a program; matching the original clears the edit.
+    mutating func setExercises(_ list: [Exercise], for program: WorkoutProgram) {
+        func signature(_ e: [Exercise]) -> [String] {
+            e.map { "\($0.name)|\($0.duration)|\($0.animationKey ?? "")" }
+        }
+        if signature(list) == signature(program.exercises) {
+            programEdits[program.id] = nil
+        } else {
+            programEdits[program.id] = list.map { var e = $0; e.enabled = true; return e }
+        }
+    }
+
+    /// Every exercise the person has in their workout, presets or edited programs, once each.
+    var exerciseLibrary: [Exercise] {
+        var seen = Set<String>()
+        var result: [Exercise] = []
+        let all = exercises + customPresets.flatMap(\.exercises) + programEdits.keys.sorted().flatMap { programEdits[$0] ?? [] }
+        for e in all where seen.insert(e.name.lowercased()).inserted {
+            result.append(e)
+        }
+        return result
+    }
+
     /// The same workout, ignoring exercise ids.
     func isSameWorkout(_ preset: CustomPreset) -> Bool {
         rest == preset.rest && rounds == preset.rounds
@@ -175,7 +209,7 @@ extension WorkoutSettings {
     }
 
     func isLoaded(_ program: WorkoutProgram) -> Bool {
-        exercises.map(\.name) == program.items.map(\.name)
+        exercises.map(\.name) == exercises(for: program).map(\.name)
     }
 
     /// Whether the current workout would be lost by loading something else.
@@ -194,7 +228,9 @@ extension WorkoutSettings {
                 saveCustomPreset(named: Self.autoSaveName)
             }
         }
-        apply(program.preset)
+        var plan = preset(for: program)
+        plan.exercises = plan.exercises.map { var e = $0; e.id = UUID(); e.enabled = true; return e }
+        apply(plan)
     }
 
     static let autoSaveName = "My workout"
@@ -273,6 +309,9 @@ enum FormTips {
 
 struct ProgramCard: View {
     let program: WorkoutProgram
+    let exercises: [Exercise]
+    let totalSeconds: Int
+    let edited: Bool
     let selected: Bool
     let style: FigureStyle
 
@@ -284,20 +323,25 @@ struct ProgramCard: View {
                     .frame(width: 36, height: 36)
                     .background(Color.white.opacity(selected ? 0.35 : 0.2), in: Circle())
                 Spacer()
-                FigureThumbnail(name: "key:" + (program.items.first?.key ?? "march"), style: style)
+                FigureThumbnail(name: exercises.first?.figureID ?? "key:march", style: style)
                     .frame(width: 76, height: 76)
                     .padding(.trailing, -6)
                     .padding(.top, -6)
             }
             Spacer(minLength: 0)
-            Text(program.focus.uppercased())
-                .font(.caption2.weight(.heavy))
-                .opacity(0.8)
+            HStack(spacing: 4) {
+                Text(program.focus.uppercased())
+                if edited {
+                    Text("· EDITED")
+                }
+            }
+            .font(.caption2.weight(.heavy))
+            .opacity(0.8)
             Text(program.name)
                 .font(.system(.headline, design: .rounded).weight(.bold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-            Text("\(program.items.count) moves · \(formatTime(program.totalSeconds))")
+            Text("\(exercises.count) moves · \(formatTime(totalSeconds))")
                 .font(.caption.weight(.semibold))
                 .opacity(0.85)
         }
@@ -324,6 +368,9 @@ struct ProgramDetailView: View {
     @EnvironmentObject private var store: SettingsStore
     @Environment(\.dismiss) private var dismiss
     @State private var preview: String?
+    @State private var editing = false
+
+    private var exercises: [Exercise] { store.settings.exercises(for: program) }
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -343,13 +390,33 @@ struct ProgramDetailView: View {
                             .padding(12)
                             .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
-                    Text("Exercises")
-                        .font(.system(.title3, design: .rounded).weight(.bold))
-                    VStack(spacing: 10) {
-                        ForEach(Array(program.items.enumerated()), id: \.offset) { index, item in
-                            row(index: index, item: item)
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("Exercises")
+                            .font(.system(.title3, design: .rounded).weight(.bold))
+                        if store.settings.isEdited(program) {
+                            Text("Edited")
+                                .font(.caption.weight(.bold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color.white.opacity(0.12), in: Capsule())
+                        }
+                        Spacer()
+                        Button {
+                            Haptics.tap()
+                            editing = true
+                        } label: {
+                            Label("Edit", systemImage: "slider.horizontal.3")
+                                .font(.subheadline.weight(.semibold))
                         }
                     }
+                    VStack(spacing: 10) {
+                        ForEach(Array(exercises.enumerated()), id: \.element.id) { index, exercise in
+                            row(index: index, exercise: exercise)
+                        }
+                    }
+                    Text("Tap Edit to swap in your own exercises, add or remove moves, change their order or set how long each one lasts.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
                 .padding(20)
                 .padding(.bottom, 120)
@@ -357,6 +424,10 @@ struct ProgramDetailView: View {
             buttons
         }
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $editing) {
+            ProgramEditorView(program: program, style: style)
+                .environmentObject(store)
+        }
     }
 
     private var header: some View {
@@ -377,7 +448,7 @@ struct ProgramDetailView: View {
                         .minimumScaleFactor(0.7)
                 }
                 Spacer()
-                Figure3DView(animation: FigureLibrary.animation(for: "key:" + (preview ?? program.items[0].key)),
+                Figure3DView(animation: FigureLibrary.animation(for: preview ?? exercises.first?.figureID ?? "key:march"),
                              style: style, paused: false, yaw: 0, autoOrbit: true)
                     .frame(width: 140, height: 160)
             }
@@ -402,9 +473,9 @@ struct ProgramDetailView: View {
 
     private var stats: some View {
         HStack(spacing: 10) {
-            stat(formatTime(program.totalSeconds), "Total")
-            stat("\(program.items.count)", "Moves")
-            stat("\(program.work)s / \(program.rest)s", "Work / rest")
+            stat(formatTime(store.settings.preset(for: program).totalSeconds), "Total")
+            stat("\(exercises.count)", "Moves")
+            stat("\(program.rest)s", "Rest")
         }
     }
 
@@ -422,27 +493,27 @@ struct ProgramDetailView: View {
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
-    private func row(index: Int, item: WorkoutProgram.Item) -> some View {
+    private func row(index: Int, exercise: Exercise) -> some View {
         Button {
             Haptics.select()
-            withAnimation { preview = item.key }
+            withAnimation { preview = exercise.figureID }
         } label: {
             HStack(spacing: 12) {
-                FigureThumbnail(name: "key:" + item.key, style: style)
+                FigureThumbnail(name: exercise.figureID, style: style)
                     .frame(width: 58, height: 58)
                     .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 VStack(alignment: .leading, spacing: 3) {
                     HStack {
-                        Text("\(index + 1). \(item.name)")
+                        Text("\(index + 1). \(exercise.name)")
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(.white)
                         Spacer()
-                        Text("\(item.seconds ?? program.work)s")
+                        Text("\(exercise.duration)s")
                             .font(.caption.weight(.semibold))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
-                    if let tip = FormTips.tip(for: item.key) {
+                    if let tip = FormTips.tip(for: FigureLibrary.key(for: exercise.figureID)) {
                         Text(tip)
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -455,7 +526,7 @@ struct ProgramDetailView: View {
             .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(preview == item.key ? program.colors[0] : Color.white.opacity(0.06), lineWidth: 1.5)
+                    .strokeBorder(preview == exercise.figureID ? program.colors[0] : Color.white.opacity(0.06), lineWidth: 1.5)
             )
         }
         .buttonStyle(PressableStyle())
@@ -491,10 +562,240 @@ struct ProgramDetailView: View {
                     .foregroundStyle(.white)
             }
             .buttonStyle(PressableStyle())
+            .disabled(exercises.isEmpty)
         }
         .padding(.horizontal, 20)
         .padding(.top, 12)
         .padding(.bottom, 8)
         .background(.ultraThinMaterial)
+    }
+}
+
+/// Edits a program's exercise list: replace, add, remove, reorder and set durations.
+struct ProgramEditorView: View {
+    let program: WorkoutProgram
+    let style: FigureStyle
+
+    @EnvironmentObject private var store: SettingsStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var items: [Exercise] = []
+    @State private var loaded = false
+    @State private var picking: PickTarget?
+    @State private var confirmReset = false
+
+    enum PickTarget: Identifiable {
+        case add
+        case replace(UUID)
+
+        var id: String {
+            switch self {
+            case .add: return "add"
+            case .replace(let id): return id.uuidString
+            }
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach($items) { $item in
+                        HStack(spacing: 12) {
+                            Button {
+                                Haptics.tap()
+                                picking = .replace(item.id)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    FigureThumbnail(name: item.figureID, style: style)
+                                        .frame(width: 46, height: 46)
+                                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.name)
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(.white)
+                                            .lineLimit(1)
+                                        Label("Replace", systemImage: "arrow.triangle.2.circlepath")
+                                            .font(.caption)
+                                            .foregroundStyle(Theme.accent)
+                                    }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            Spacer(minLength: 4)
+                            Stepper(value: $item.duration, in: 5...300, step: 5) {
+                                Text("\(item.duration)s")
+                                    .font(.subheadline.weight(.semibold))
+                                    .monospacedDigit()
+                                    .frame(maxWidth: .infinity, alignment: .trailing)
+                            }
+                            .fixedSize()
+                        }
+                    }
+                    .onDelete { items.remove(atOffsets: $0) }
+                    .onMove { items.move(fromOffsets: $0, toOffset: $1) }
+
+                    Button {
+                        Haptics.tap()
+                        picking = .add
+                    } label: {
+                        Label("Add exercise", systemImage: "plus.circle.fill")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                } footer: {
+                    Text("Tap an exercise to swap it for one of yours. Drag to reorder, swipe or tap − to remove.")
+                }
+
+                Section {
+                    Button {
+                        Haptics.tap()
+                        for i in items.indices { items[i].duration = program.work }
+                    } label: {
+                        Label("Set every move to \(program.work)s", systemImage: "timer")
+                    }
+                    Button(role: .destructive) {
+                        confirmReset = true
+                    } label: {
+                        Label("Restore original program", systemImage: "arrow.uturn.backward")
+                    }
+                }
+            }
+            .environment(\.editMode, .constant(.active))
+            .navigationTitle(program.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        Haptics.tap()
+                        store.settings.setExercises(items, for: program)
+                        dismiss()
+                    }
+                    .fontWeight(.bold)
+                    .disabled(items.isEmpty)
+                }
+            }
+            .confirmationDialog("Restore the original exercises?", isPresented: $confirmReset, titleVisibility: .visible) {
+                Button("Restore", role: .destructive) {
+                    withAnimation { items = program.exercises }
+                }
+            }
+            .sheet(item: $picking) { target in
+                ExercisePickerView(style: style, defaultDuration: program.work) { picked in
+                    switch target {
+                    case .add:
+                        items.append(picked)
+                    case .replace(let id):
+                        if let i = items.firstIndex(where: { $0.id == id }) {
+                            var swapped = picked
+                            swapped.duration = items[i].duration
+                            items[i] = swapped
+                        }
+                    }
+                }
+                .environmentObject(store)
+            }
+        }
+        .preferredColorScheme(.dark)
+        .onAppear {
+            guard !loaded else { return }
+            loaded = true
+            items = store.settings.exercises(for: program)
+        }
+    }
+}
+
+/// Picks an exercise: the person's own first, then every movement the app can animate.
+struct ExercisePickerView: View {
+    let style: FigureStyle
+    let defaultDuration: Int
+    let onPick: (Exercise) -> Void
+
+    @EnvironmentObject private var store: SettingsStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+
+    private func matches(_ name: String) -> Bool {
+        query.isEmpty || name.localizedCaseInsensitiveContains(query)
+    }
+
+    private var mine: [Exercise] {
+        store.settings.exerciseLibrary.filter { matches($0.name) }
+    }
+
+    private var movements: [FigureChoice] {
+        FigureLibrary.catalog.filter { matches($0.title) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                let typed = query.trimmingCharacters(in: .whitespaces)
+                if !typed.isEmpty && !store.settings.exerciseLibrary.contains(where: { $0.name.caseInsensitiveCompare(typed) == .orderedSame }) {
+                    Section {
+                        row(title: "Add “\(typed)”", subtitle: "New exercise, animation picked from its name", figure: typed) {
+                            pick(Exercise(name: typed, duration: defaultDuration))
+                        }
+                    }
+                }
+                if !mine.isEmpty {
+                    Section("Your exercises") {
+                        ForEach(mine) { exercise in
+                            row(title: exercise.name, subtitle: "\(exercise.duration)s in your workouts", figure: exercise.figureID) {
+                                pick(Exercise(name: exercise.name, duration: defaultDuration, animationKey: exercise.animationKey))
+                            }
+                        }
+                    }
+                }
+                if !movements.isEmpty {
+                    Section("All movements") {
+                        ForEach(movements) { choice in
+                            row(title: choice.title, subtitle: nil, figure: "key:" + choice.key) {
+                                pick(Exercise(name: choice.title, duration: defaultDuration, animationKey: choice.key))
+                            }
+                        }
+                    }
+                }
+            }
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search or type a new exercise")
+            .navigationTitle("Choose exercise")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func pick(_ exercise: Exercise) {
+        Haptics.select()
+        onPick(exercise)
+        dismiss()
+    }
+
+    private func row(title: String, subtitle: String?, figure: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                FigureThumbnail(name: figure, style: style)
+                    .frame(width: 44, height: 44)
+                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                Image(systemName: "plus.circle")
+                    .foregroundStyle(Theme.accent)
+            }
+        }
     }
 }

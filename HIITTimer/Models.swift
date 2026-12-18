@@ -50,6 +50,8 @@ struct WorkoutSettings: Codable, Equatable {
     var figureSkin = 1
     var figureOutfit = 0
     var customPresets: [CustomPreset] = []
+    /// Personal versions of the built-in programs, keyed by program id.
+    var programEdits: [String: [Exercise]] = [:]
 
     static let defaultDuration = 40
 
@@ -92,6 +94,7 @@ struct WorkoutSettings: Codable, Equatable {
         figureSkin = try c.decodeIfPresent(Int.self, forKey: .figureSkin) ?? 1
         figureOutfit = try c.decodeIfPresent(Int.self, forKey: .figureOutfit) ?? 0
         customPresets = try c.decodeIfPresent([CustomPreset].self, forKey: .customPresets) ?? []
+        programEdits = try c.decodeIfPresent([String: [Exercise]].self, forKey: .programEdits) ?? [:]
     }
 
     var figureStyle: FigureStyle { FigureStyle(skin: figureSkin, outfit: figureOutfit) }

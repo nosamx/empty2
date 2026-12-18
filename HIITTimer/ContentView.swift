@@ -275,7 +275,11 @@ struct ContentView: View {
                             Haptics.tap()
                             sheet = .program(program.id)
                         } label: {
-                            ProgramCard(program: program, selected: settings.isLoaded(program),
+                            ProgramCard(program: program,
+                                        exercises: settings.exercises(for: program),
+                                        totalSeconds: settings.preset(for: program).totalSeconds,
+                                        edited: settings.isEdited(program),
+                                        selected: settings.isLoaded(program),
                                         style: settings.figureStyle)
                         }
                         .buttonStyle(PressableStyle())
